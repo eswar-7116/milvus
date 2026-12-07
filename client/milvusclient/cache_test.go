@@ -406,6 +406,55 @@ func (s *CacheSuite) TestHybridSearchGuaranteeTimestamp() {
 	}
 }
 
+func (s *CacheSuite) TestGuaranteeTimestampOverride() {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	collectionName := fmt.Sprintf("coll_%s", s.randString(6))
+	s.setupCache(collectionName, s.schema)
+	// a cached write timestamp exists, so an override proves the caller value wins
+	s.client.collCache.UpdateWriteTs(newCollectionCacheKey(s.client.getCurrentDB(), collectionName), 42)
+
+	s.Run("search", func() {
+		opt := NewSearchOption(collectionName, 1, []entity.Vector{s.newVector()}).
+			WithConsistencyLevel(entity.ClCustomized).
+			WithGuaranteeTimestamp(4242)
+		s.mock.EXPECT().Search(mock.Anything, mock.Anything).RunAndReturn(func(c context.Context, sr *milvuspb.SearchRequest) (*milvuspb.SearchResults, error) {
+			s.Equal(uint64(4242), sr.GetGuaranteeTimestamp())
+			return s.searchResults(), nil
+		}).Once()
+
+		_, err := s.client.Search(ctx, opt)
+		s.NoError(err)
+	})
+
+	s.Run("query", func() {
+		opt := NewQueryOption(collectionName).
+			WithConsistencyLevel(entity.ClCustomized).
+			WithGuaranteeTimestamp(4243)
+		s.mock.EXPECT().Query(mock.Anything, mock.Anything).RunAndReturn(func(c context.Context, qr *milvuspb.QueryRequest) (*milvuspb.QueryResults, error) {
+			s.Equal(uint64(4243), qr.GetGuaranteeTimestamp())
+			return &milvuspb.QueryResults{Status: merr.Success()}, nil
+		}).Once()
+
+		_, err := s.client.Query(ctx, opt)
+		s.NoError(err)
+	})
+
+	s.Run("hybrid", func() {
+		opt := NewHybridSearchOption(collectionName, 1, NewAnnRequest("Vector", 1, s.newVector())).
+			WithConsistencyLevel(entity.ClCustomized).
+			WithGuaranteeTimestamp(4244)
+		s.mock.EXPECT().HybridSearch(mock.Anything, mock.Anything).RunAndReturn(func(c context.Context, hsr *milvuspb.HybridSearchRequest) (*milvuspb.SearchResults, error) {
+			s.Equal(uint64(4244), hsr.GetGuaranteeTimestamp())
+			return s.searchResults(), nil
+		}).Once()
+
+		_, err := s.client.HybridSearch(ctx, opt)
+		s.NoError(err)
+	})
+}
+
 func (s *CacheSuite) TestMutationFeedsCollectionTs() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

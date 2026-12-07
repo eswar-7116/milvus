@@ -187,6 +187,58 @@ func (s *SessionSuite) TestHybridSearch() {
 	})
 }
 
+func (s *SessionSuite) TestSessionGuaranteeTimestamp() {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	collectionName := fmt.Sprintf("coll_%s", s.randString(6))
+	s.setupCache(collectionName, s.schema)
+	s.client.collCache.UpdateWriteTs(newCollectionCacheKey(s.client.getCurrentDB(), collectionName), 42)
+
+	s.Run("search forwards guarantee timestamp", func() {
+		session := s.client.Session("cluster-a")
+		opt := NewSearchOption(collectionName, 1, []entity.Vector{s.randVector()}).
+			WithConsistencyLevel(entity.ClCustomized).
+			WithGuaranteeTimestamp(4242)
+		s.mock.EXPECT().Search(mock.Anything, mock.Anything).RunAndReturn(func(ctx context.Context, sr *milvuspb.SearchRequest) (*milvuspb.SearchResults, error) {
+			s.Equal(uint64(4242), sr.GetGuaranteeTimestamp())
+			s.Equal("cluster-a", entity.KvPairsMap(sr.GetSearchParams())[ClusterIDKey])
+			return s.searchResultsResponse(1, "", 0), nil
+		}).Once()
+
+		_, err := session.Search(ctx, opt)
+		s.NoError(err)
+	})
+
+	s.Run("query forwards guarantee timestamp", func() {
+		session := s.client.Session("cluster-b")
+		opt := NewQueryOption(collectionName).
+			WithConsistencyLevel(entity.ClCustomized).
+			WithGuaranteeTimestamp(4243)
+		s.mock.EXPECT().Query(mock.Anything, mock.Anything).RunAndReturn(func(ctx context.Context, qr *milvuspb.QueryRequest) (*milvuspb.QueryResults, error) {
+			s.Equal(uint64(4243), qr.GetGuaranteeTimestamp())
+			return &milvuspb.QueryResults{Status: merr.Success()}, nil
+		}).Once()
+
+		_, err := session.Query(ctx, opt)
+		s.NoError(err)
+	})
+
+	s.Run("hybrid forwards guarantee timestamp", func() {
+		session := s.client.Session("cluster-c")
+		opt := NewHybridSearchOption(collectionName, 1, NewAnnRequest("Vector", 1, s.randVector())).
+			WithConsistencyLevel(entity.ClCustomized).
+			WithGuaranteeTimestamp(4244)
+		s.mock.EXPECT().HybridSearch(mock.Anything, mock.Anything).RunAndReturn(func(ctx context.Context, hsr *milvuspb.HybridSearchRequest) (*milvuspb.SearchResults, error) {
+			s.Equal(uint64(4244), hsr.GetGuaranteeTimestamp())
+			return s.searchResultsResponse(1, "", 0), nil
+		}).Once()
+
+		_, err := session.HybridSearch(ctx, opt)
+		s.NoError(err)
+	})
+}
+
 func (s *SessionSuite) TestQueryIterator() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

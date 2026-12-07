@@ -175,6 +175,15 @@ func (w *searchOptionWithClusterID) Request() (*milvuspb.SearchRequest, error) {
 	return req, nil
 }
 
+// GuaranteeTimestamp forwards the base option's caller-supplied guarantee
+// timestamp so Client.Search honors it on a Session path.
+func (w *searchOptionWithClusterID) GuaranteeTimestamp() (uint64, bool) {
+	if provider, ok := w.base.(guaranteeTimestampProvider); ok {
+		return provider.GuaranteeTimestamp()
+	}
+	return 0, false
+}
+
 // queryOptionWithClusterID wraps a QueryOption so the built request carries
 // the session's cluster id in QueryParams. The base option and the request it
 // returns are never mutated: the request is cloned before the cluster id is
@@ -193,6 +202,15 @@ func (w *queryOptionWithClusterID) Request() (*milvuspb.QueryRequest, error) {
 	req = proto.Clone(req).(*milvuspb.QueryRequest)
 	req.QueryParams = replaceClusterID(req.QueryParams, w.clusterID)
 	return req, nil
+}
+
+// GuaranteeTimestamp forwards the base option's caller-supplied guarantee
+// timestamp so Client.Query / Client.Get honor it on a Session path.
+func (w *queryOptionWithClusterID) GuaranteeTimestamp() (uint64, bool) {
+	if provider, ok := w.base.(guaranteeTimestampProvider); ok {
+		return provider.GuaranteeTimestamp()
+	}
+	return 0, false
 }
 
 // hybridSearchOptionWithClusterID wraps a HybridSearchOption so the built
@@ -214,6 +232,15 @@ func (w *hybridSearchOptionWithClusterID) HybridRequest() (*milvuspb.HybridSearc
 	req = proto.Clone(req).(*milvuspb.HybridSearchRequest)
 	req.RankParams = replaceClusterID(req.RankParams, w.clusterID)
 	return req, nil
+}
+
+// GuaranteeTimestamp forwards the base option's caller-supplied guarantee
+// timestamp so Client.HybridSearch honors it on a Session path.
+func (w *hybridSearchOptionWithClusterID) GuaranteeTimestamp() (uint64, bool) {
+	if provider, ok := w.base.(guaranteeTimestampProvider); ok {
+		return provider.GuaranteeTimestamp()
+	}
+	return 0, false
 }
 
 // queryIteratorOptionWithClusterID wraps a QueryIteratorOption so every page

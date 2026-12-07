@@ -631,6 +631,75 @@ func (s *SearchIteratorSuite) TestNextPinsSessionTs() {
 	s.ErrorIs(err, io.EOF)
 }
 
+func (s *SearchIteratorSuite) TestSearchIteratorHonorsGuaranteeTimestamp() {
+	ctx := context.Background()
+	collectionName := fmt.Sprintf("coll_%s", s.randString(6))
+
+	token := fmt.Sprintf("iter_token_%s", s.randString(8))
+	const probeSessionTs = uint64(123456)
+	const callerTs = uint64(7777)
+
+	s.mock.EXPECT().DescribeCollection(mock.Anything, mock.Anything).Return(&milvuspb.DescribeCollectionResponse{
+		CollectionID: 1,
+		Schema:       s.schema.ProtoMessage(),
+	}, nil).Once()
+	// the probe applies the caller guarantee timestamp too
+	s.mock.EXPECT().Search(mock.Anything, mock.Anything).RunAndReturn(func(ctx context.Context, sr *milvuspb.SearchRequest) (*milvuspb.SearchResults, error) {
+		s.EqualValues(callerTs, sr.GetGuaranteeTimestamp())
+		return &milvuspb.SearchResults{
+			Status:    merr.Success(),
+			SessionTs: probeSessionTs,
+			Results: &schemapb.SearchResultData{
+				NumQueries:              1,
+				TopK:                    1,
+				Ids:                     &schemapb.IDs{IdField: &schemapb.IDs_IntId{IntId: &schemapb.LongArray{Data: []int64{1}}}},
+				Scores:                  []float32{0.1},
+				Topks:                   []int64{1},
+				SearchIteratorV2Results: &schemapb.SearchIteratorV2Results{Token: token},
+			},
+		}, nil
+	}).Once()
+
+	iter, err := s.client.SearchIterator(ctx, NewSearchIteratorOption(collectionName, entity.FloatVector(lo.RepeatBy(128, func(_ int) float32 {
+		return rand.Float32()
+	}))).WithGuaranteeTimestamp(callerTs))
+	s.Require().NoError(err)
+
+	// every page must keep sending the caller timestamp, not the pinned snapshot
+	s.mock.EXPECT().Search(mock.Anything, mock.Anything).RunAndReturn(func(ctx context.Context, sr *milvuspb.SearchRequest) (*milvuspb.SearchResults, error) {
+		s.EqualValues(callerTs, sr.GetGuaranteeTimestamp())
+		return &milvuspb.SearchResults{
+			Status:    merr.Success(),
+			SessionTs: probeSessionTs,
+			Results: &schemapb.SearchResultData{
+				NumQueries: 1,
+				TopK:       1,
+				FieldsData: []*schemapb.FieldData{
+					s.getInt64FieldData("ID", []int64{1}),
+				},
+				Ids: &schemapb.IDs{
+					IdField: &schemapb.IDs_IntId{
+						IntId: &schemapb.LongArray{
+							Data: []int64{1},
+						},
+					},
+				},
+				Scores:  []float32{0.5},
+				Topks:   []int64{1},
+				Recalls: []float32{1},
+				SearchIteratorV2Results: &schemapb.SearchIteratorV2Results{
+					Token:     token,
+					LastBound: 0.5,
+				},
+			},
+		}, nil
+	}).Once()
+
+	rs, err := iter.Next(ctx)
+	s.NoError(err)
+	s.EqualValues(1, rs.IDs.Len())
+}
+
 func (s *SearchIteratorSuite) TestNextMalformedResponse() {
 	ctx := context.Background()
 	token := fmt.Sprintf("iter_token_%s", s.randString(8))

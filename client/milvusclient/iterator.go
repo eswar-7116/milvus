@@ -103,10 +103,9 @@ func (it *searchIteratorV2) next(ctx context.Context) (ResultSet, error) {
 	req.DbName = it.db
 
 	// pin the server-provided session timestamp once the first page has
-	// established the snapshot, so every subsequent page reads it
-	if it.sessionTs > 0 {
-		req.GuaranteeTimestamp = it.sessionTs
-	}
+	// established the snapshot, so every subsequent page reads it; a
+	// caller-provided guarantee timestamp (if any) takes precedence
+	req.GuaranteeTimestamp = iteratorGuaranteeTimestamp(it, it.sessionTs)
 
 	var rs ResultSet
 
@@ -181,6 +180,7 @@ func (it *searchIteratorV2) probeCompatiblity(ctx context.Context) error {
 		return err
 	}
 	req.DbName = it.db
+	req.GuaranteeTimestamp = iteratorGuaranteeTimestamp(it, it.sessionTs)
 	return it.client.callService(func(milvusService milvuspb.MilvusServiceClient) error {
 		resp, err := milvusService.Search(ctx, req)
 		err = merr.CheckRPCCall(resp, err)
@@ -199,6 +199,18 @@ func (it *searchIteratorV2) probeCompatiblity(ctx context.Context) error {
 		}
 		return nil
 	})
+}
+
+// iteratorGuaranteeTimestamp returns the guarantee timestamp to pin on an
+// iterator page request: the caller-provided value when set, otherwise the
+// server-pinned session snapshot timestamp.
+func iteratorGuaranteeTimestamp(it *searchIteratorV2, sessionTs uint64) uint64 {
+	if provider, ok := it.option.(guaranteeTimestampProvider); ok {
+		if ts, set := provider.GuaranteeTimestamp(); set && ts > 0 {
+			return ts
+		}
+	}
+	return sessionTs
 }
 
 // newSearchIteratorV2 creates a new search iterator V2.
